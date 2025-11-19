@@ -1,0 +1,31 @@
+       01  INVOICE-REC.
+           05  INV-CUST-NBR             PIC X(10).
+           05  INV-INVOICE-NBR          PIC X(20).
+           05  INV-AMT                  PIC 9(9)V99.
+           05  INV-DUE-AMT              PIC 9(9)V99.
+           05  INV-DATE                 PIC X(10).     *> YYYY-MM-DD
+           05  PAY-AMT                  PIC 9(9)V99.
+           05  PAY-DATE                 PIC X(10).     *> YYYY-MM-DD
+
+       01  INVOICE-REC-ALPHA REDEFINES INVOICE-REC.
+           05  INV-ALPHA-FLD            PIC X(79).
+
+       01  INVOICE-REC-FMT.
+           05  F-CUST-NBR               PIC X(10).
+           05  F-INVOICE-NBR            PIC X(20).
+           05  F-INV-AMT                PIC 9(9)V99.
+           05  F-INV-DUE-AMT            PIC 9(9)V99.
+           05  F-INV-DATE-YYYY          PIC 9(4).
+           05  F-INV-DATE-DASH1         PIC X(1).
+           05  F-INV-DATE-MM            PIC 9(2).
+           05  F-INV-DATE-DASH2         PIC X(1).
+           05  F-INV-DATE-DD            PIC 9(2).
+           05  F-PAY-AMT                PIC 9(9)V99.
+           05  F-PAY-DATE-YYYY          PIC 9(4).
+           05  F-PAY-DATE-DASH1         PIC X(1).
+           05  F-PAY-DATE-MM            PIC 9(2).
+           05  F-PAY-DATE-DASH2         PIC X(1).
+           05  F-PAY-DATE-DD            PIC 9(2).
+
+       01  INVOICE-REC-FMT-RED REDEFINES INVOICE-REC-FMT.
+           05  FMT-ALPHA                PIC X(79).

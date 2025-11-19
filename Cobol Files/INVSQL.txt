@@ -1,0 +1,12 @@
+       EXEC SQL INCLUDE SQLCA END-EXEC.
+
+       01  DB2-KEYS.
+           05  D-CUST-NBR               PIC X(10).
+           05  D-INVOICE-NBR            PIC X(20).
+
+       01  DB2-PAYMENT-ROW.
+           05  D-INV-AMT                PIC S9(9)V99 COMP-3.
+           05  D-INV-DUE-AMT            PIC S9(9)V99 COMP-3.
+           05  D-INV-DATE               PIC X(10).  *> store as CHAR(10) YYYY-MM-DD
+           05  D-PAY-AMT                PIC S9(9)V99 COMP-3.
+           05  D-PAY-DATE               PIC X(10).

@@ -1,0 +1,444 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. INVPROC.
+
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT INFILE          ASSIGN TO 'invoice_input.dat'
+                                   ORGANIZATION IS LINE SEQUENTIAL.
+           SELECT ERRFILE         ASSIGN TO 'invoice_error.dat'
+                                   ORGANIZATION IS LINE SEQUENTIAL.
+           SELECT CURRFILE        ASSIGN TO 'invoice_current.dat'
+                                   ORGANIZATION IS LINE SEQUENTIAL.
+           SELECT OLDFILE         ASSIGN TO 'invoice_older.dat'
+                                   ORGANIZATION IS LINE SEQUENTIAL.
+           SELECT FUTFILE         ASSIGN TO 'invoice_future.dat'
+                                   ORGANIZATION IS LINE SEQUENTIAL.
+           SELECT TAXFILE         ASSIGN TO 'invoice_tax.dat'
+                                   ORGANIZATION IS LINE SEQUENTIAL.
+
+       DATA DIVISION.
+       FILE SECTION.
+       FD  INFILE
+           RECORD CONTAINS 79 CHARACTERS
+           LABEL RECORDS ARE STANDARD
+           DATA RECORD IS IN-REC.
+       01  IN-REC                   PIC X(79).
+
+       FD  ERRFILE
+           RECORD CONTAINS 160 CHARACTERS
+           DATA RECORD IS ERR-REC.
+       01  ERR-REC                  PIC X(160).
+
+       FD  CURRFILE
+           RECORD CONTAINS 79 CHARACTERS
+           DATA RECORD IS CURR-REC.
+       01  CURR-REC                 PIC X(79).
+
+       FD  OLDFILE
+           RECORD CONTAINS 79 CHARACTERS
+           DATA RECORD IS OLD-REC.
+       01  OLD-REC                  PIC X(79).
+
+       FD  FUTFILE
+           RECORD CONTAINS 79 CHARACTERS
+           DATA RECORD IS FUT-REC.
+       01  FUT-REC                  PIC X(79).
+
+       FD  TAXFILE
+           RECORD CONTAINS 120 CHARACTERS
+           DATA RECORD IS TAX-REC.
+       01  TAX-REC                  PIC X(120).
+
+       WORKING-STORAGE SECTION.
+       COPY INVREC.
+       COPY INVCONST.
+       COPY INVARR.
+       COPY INVSQL.
+
+       01  WS-TODAY-DATE.
+           05  WS-DATE-YYYY          PIC 9(4).
+           05  WS-DATE-DASH1         PIC X(1) VALUE "-".
+           05  WS-DATE-MM            PIC 9(2).
+           05  WS-DATE-DASH2         PIC X(1) VALUE "-".
+           05  WS-DATE-DD            PIC 9(2).
+       01  WS-TODAY-STR              PIC X(10).
+
+       01  WS-INPUT-COUNT            PIC 9(5) VALUE ZERO.
+       01  WS-ERR-MSG                PIC X(80).
+       01  WS-STR-BUF                PIC X(120).
+
+       01  SEARCH-FOUND              PIC X(01) VALUE "N".
+
+       01  DEADLOCK-RETRY-COUNT      PIC 9(2) VALUE ZERO.
+
+       01  WS-RETURN-CODE            PIC S9(4) COMP VALUE 0.
+
+       LINKAGE SECTION.
+       01  TAX-INPUT.
+           05  L-CUST-NBR            PIC X(10).
+           05  L-INVOICE-NBR         PIC X(20).
+       01  TAX-OUTPUT.
+           05  L-VAT-AMT             PIC 9(9)V99.
+
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           PERFORM INIT-PARA
+           PERFORM LOAD-INVOICE-ARRAY
+           PERFORM PROCESS-INPUT-FILE
+           PERFORM WRAP-UP
+           GOBACK.
+
+       INIT-PARA.
+           OPEN INPUT INFILE
+                OUTPUT ERRFILE CURRFILE OLDFILE FUTFILE TAXFILE
+           PERFORM GET-SYSTEM-DATE
+           MOVE WS-DATE-YYYY     TO F-INV-DATE-YYYY
+           MOVE YMD-DASH1        TO F-INV-DATE-DASH1
+           MOVE WS-DATE-MM       TO F-INV-DATE-MM
+           MOVE YMD-DASH2        TO F-INV-DATE-DASH2
+           MOVE WS-DATE-DD       TO F-INV-DATE-DD
+           STRING F-INV-DATE-YYYY DELIMITED BY SIZE
+                  F-INV-DATE-DASH1 DELIMITED BY SIZE
+                  F-INV-DATE-MM    DELIMITED BY SIZE
+                  F-INV-DATE-DASH2 DELIMITED BY SIZE
+                  F-INV-DATE-DD    DELIMITED BY SIZE
+                  INTO WS-TODAY-STR
+           END-STRING
+           EXIT.
+
+       GET-SYSTEM-DATE.
+           ACCEPT WS-DATE-YYYY FROM YYYY
+           ACCEPT WS-DATE-MM   FROM MM
+           ACCEPT WS-DATE-DD   FROM DD
+           EXIT.
+
+       LOAD-INVOICE-ARRAY.
+           *> Load existing invoices from DB table keyed by customer#
+           EXEC SQL
+               DECLARE C-INV CURSOR FOR
+               SELECT CUSTOMER_NBR, INVOICE_NBR, INVOICE_DATE, INVOICE_AMT, INVOICE_DUE_AMT
+               FROM INVOICE
+               ORDER BY CUSTOMER_NBR, INVOICE_NBR
+           END-EXEC
+
+           EXEC SQL OPEN C-INV END-EXEC
+
+           PERFORM UNTIL SQLCODE NOT = 0
+               EXEC SQL
+                   FETCH C-INV INTO :D-CUST-NBR, :D-INVOICE-NBR, :D-INV-DATE,
+                                     :D-INV-AMT, :D-INV-DUE-AMT
+               END-EXEC
+               IF SQLCODE = 0
+                   IF WS-INVOICE-CNT < MAX-INPUT-RECS
+                       ADD 1 TO WS-INVOICE-CNT
+                       SET INV-IDX TO WS-INVOICE-CNT
+                       MOVE D-CUST-NBR     TO T-CUST-NBR   (INV-IDX)
+                       MOVE D-INVOICE-NBR  TO T-INVOICE-NBR(INV-IDX)
+                       MOVE D-INV-DATE     TO T-INV-DATE   (INV-IDX)
+                       MOVE D-INV-AMT      TO T-INV-AMT    (INV-IDX)
+                       MOVE D-INV-DUE-AMT  TO T-INV-DUE-AMT(INV-IDX)
+                   END-IF
+               END-IF
+           END-PERFORM
+
+           EXEC SQL CLOSE C-INV END-EXEC
+           EXIT.
+
+       PROCESS-INPUT-FILE.
+           READ INFILE
+               AT END EXIT PARAGRAPH
+           END-READ
+
+           PERFORM UNTIL 1 = 2
+               ADD 1 TO WS-INPUT-COUNT
+               IF WS-INPUT-COUNT > MAX-INPUT-RECS
+                   MOVE 'ABORT: Input file exceeds 3000 records' TO ERR-REC
+                   WRITE ERR-REC
+                   PERFORM WRAP-UP
+                   GOBACK
+               END-IF
+
+               PERFORM PARSE-AND-VALIDATE
+               IF WS-ERR-MSG NOT = SPACES
+                   PERFORM WRITE-ERROR
+               ELSE
+                   PERFORM FIND-INVOICE-IN-ARRAY
+                   IF SEARCH-FOUND = "N"
+                       MOVE 'ERROR: Invoice not found in array' TO WS-ERR-MSG
+                       PERFORM WRITE-ERROR
+                   ELSE
+                       PERFORM ROUTE-BY-DATE
+                       PERFORM HANDLE-PAYMENT
+                   END-IF
+               END-IF
+
+               READ INFILE
+                   AT END EXIT PERFORM
+               END-READ
+           END-PERFORM
+           EXIT.
+
+       PARSE-AND-VALIDATE.
+           MOVE IN-REC TO INVOICE-REC-ALPHA
+           UNSTRING INV-ALPHA-FLD
+                    DELIMITED BY ALL ","
+                    INTO INV-CUST-NBR
+                         INV-INVOICE-NBR
+                         INV-AMT
+                         INV-DUE-AMT
+                         INV-DATE
+                         PAY-AMT
+                         PAY-DATE
+
+           MOVE SPACES TO WS-ERR-MSG
+
+           *> Validate invoice number (no special chars: allow A-Z, 0-9, dash)
+           INSPECT INV-INVOICE-NBR
+                   TALLYING WS-RETURN-CODE FOR CHARACTERS
+                   CONVERTING "-" TO "-"
+           PERFORM V-INV-NBR
+
+           *> Validate date formats
+           PERFORM V-DATE-FMT USING INV-DATE
+           IF WS-RETURN-CODE NOT = 0
+               MOVE 'ERROR: Invalid invoice date format' TO WS-ERR-MSG
+               EXIT PARAGRAPH
+           END-IF
+
+           PERFORM V-DATE-FMT USING PAY-DATE
+           IF WS-RETURN-CODE NOT = 0
+               MOVE 'ERROR: Invalid payment date format' TO WS-ERR-MSG
+               EXIT PARAGRAPH
+           END-IF
+
+           *> Payment amount threshold
+           IF PAY-AMT > MAX-PAY-AMT
+               MOVE 'ERROR: Payment amount exceeds max 999999999.99' TO WS-ERR-MSG
+               EXIT PARAGRAPH
+           END-IF
+
+           *> Pay date must NOT be greater than invoice date
+           IF FUNCTION NUMVAL(FUNCTION SUBSTITUTE(PAY-DATE, "-", ""))
+              > FUNCTION NUMVAL(FUNCTION SUBSTITUTE(INV-DATE, "-", ""))
+               MOVE 'ERROR: Payment date is greater than invoice date' TO WS-ERR-MSG
+               EXIT PARAGRAPH
+           END-IF
+           EXIT.
+
+       V-INV-NBR.
+           *> Allow only A-Z, a-z, 0-9, hyphen
+           IF INV-INVOICE-NBR IS NUMERIC
+               CONTINUE
+           ELSE
+               *> Quick screening: reject if contains any non-alnum/hyphen
+               IF FUNCTION VERIFY(INV-INVOICE-NBR, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-')
+                  NOT = 0
+                   MOVE 'ERROR: Invoice number has special characters' TO WS-ERR-MSG
+               END-IF
+           END-IF
+           EXIT.
+
+       V-DATE-FMT USING BY CONTENT P-DATE.
+           MOVE 0 TO WS-RETURN-CODE
+           IF LENGTH OF P-DATE NOT = 10
+               MOVE 1 TO WS-RETURN-CODE
+               EXIT PARAGRAPH
+           END-IF
+           IF P-DATE(5:1) NOT = "-"
+               MOVE 1 TO WS-RETURN-CODE
+               EXIT PARAGRAPH
+           END-IF
+           IF P-DATE(8:1) NOT = "-"
+               MOVE 1 TO WS-RETURN-CODE
+               EXIT PARAGRAPH
+           END-IF
+           IF FUNCTION NUMVAL(P-DATE(1:4)) = 0 OR
+              FUNCTION NUMVAL(P-DATE(6:2)) = 0 OR
+              FUNCTION NUMVAL(P-DATE(9:2)) = 0
+               MOVE 1 TO WS-RETURN-CODE
+           END-IF
+           EXIT.
+
+       WRITE-ERROR.
+           STRING INV-CUST-NBR DELIMITED BY SIZE
+                  ','            DELIMITED BY SIZE
+                  INV-INVOICE-NBR DELIMITED BY SIZE
+                  ','            DELIMITED BY SIZE
+                  INV-AMT        DELIMITED BY SIZE
+                  ','            DELIMITED BY SIZE
+                  INV-DUE-AMT    DELIMITED BY SIZE
+                  ','            DELIMITED BY SIZE
+                  INV-DATE       DELIMITED BY SIZE
+                  ','            DELIMITED BY SIZE
+                  PAY-AMT        DELIMITED BY SIZE
+                  ','            DELIMITED BY SIZE
+                  PAY-DATE       DELIMITED BY SIZE
+                  '|'            DELIMITED BY SIZE
+                  WS-ERR-MSG     DELIMITED BY SIZE
+                  INTO ERR-REC
+           END-STRING
+           WRITE ERR-REC
+           EXIT.
+
+       FIND-INVOICE-IN-ARRAY.
+           MOVE "N" TO SEARCH-FOUND
+           SET INV-IDX TO 1
+           PERFORM VARYING INV-IDX FROM 1 BY 1 UNTIL INV-IDX > WS-INVOICE-CNT
+               IF INV-CUST-NBR = T-CUST-NBR(INV-IDX)
+                  AND INV-INVOICE-NBR = T-INVOICE-NBR(INV-IDX)
+                   MOVE "Y" TO SEARCH-FOUND
+                   EXIT PERFORM
+               END-IF
+           END-PERFORM
+           EXIT.
+
+       ROUTE-BY-DATE.
+           IF INV-DATE = WS-TODAY-STR
+               PERFORM WRITE-CURRENT
+           ELSE
+               IF FUNCTION NUMVAL(FUNCTION SUBSTITUTE(INV-DATE, "-", "")) <
+                  FUNCTION NUMVAL(FUNCTION SUBSTITUTE(WS-TODAY-STR, "-", ""))
+                   PERFORM WRITE-OLDER
+               ELSE
+                   PERFORM WRITE-FUTURE
+               END-IF
+           END-IF
+           EXIT.
+
+       WRITE-CURRENT.
+           PERFORM STRING-INPUT INTO CURR-REC
+           WRITE CURR-REC
+           EXIT.
+
+       WRITE-OLDER.
+           PERFORM STRING-INPUT INTO OLD-REC
+           WRITE OLD-REC
+           EXIT.
+
+       WRITE-FUTURE.
+           PERFORM STRING-INPUT INTO FUT-REC
+           WRITE FUT-REC
+           EXIT.
+
+       STRING-INPUT USING BY REFERENCE OUT-REC.
+           STRING INV-CUST-NBR   DELIMITED BY SIZE
+                  ','            DELIMITED BY SIZE
+                  INV-INVOICE-NBR DELIMITED BY SIZE
+                  ','             DELIMITED BY SIZE
+                  INV-AMT         DELIMITED BY SIZE
+                  ','             DELIMITED BY SIZE
+                  INV-DUE-AMT     DELIMITED BY SIZE
+                  ','             DELIMITED BY SIZE
+                  INV-DATE        DELIMITED BY SIZE
+                  ','             DELIMITED BY SIZE
+                  PAY-AMT         DELIMITED BY SIZE
+                  ','             DELIMITED BY SIZE
+                  PAY-DATE        DELIMITED BY SIZE
+                  INTO OUT-REC
+           END-STRING
+           EXIT.
+
+       HANDLE-PAYMENT.
+           IF PAY-AMT > 0
+               PERFORM DB2-UPsert-PAYMENT
+               IF SQLCODE = 0
+                   PERFORM CALL-TAX
+                   IF SQLCODE = 0
+                       PERFORM WRITE-TAX-FILE
+                   ELSE
+                       MOVE 'ERROR: Tax module failure' TO WS-ERR-MSG
+                       PERFORM WRITE-ERROR
+                   END-IF
+               ELSE
+                   MOVE 'ERROR: Payment upsert failed' TO WS-ERR-MSG
+                   PERFORM WRITE-ERROR
+               END-IF
+           END-IF
+           EXIT.
+
+       DB2-UPsert-PAYMENT.
+           MOVE INV-CUST-NBR    TO D-CUST-NBR
+           MOVE INV-INVOICE-NBR TO D-INVOICE-NBR
+           MOVE INV-AMT         TO D-INV-AMT
+           MOVE INV-DUE-AMT     TO D-INV-DUE-AMT
+           MOVE INV-DATE        TO D-INV-DATE
+           MOVE PAY-AMT         TO D-PAY-AMT
+           MOVE PAY-DATE        TO D-PAY-DATE
+
+           EXEC SQL
+               SELECT 1
+                 FROM PAYMENT
+                WHERE CUSTOMER_NBR = :D-CUST-NBR
+                  AND INVOICE_NBR  = :D-INVOICE-NBR
+           END-EXEC
+
+           IF SQLCODE = 0
+               EXEC SQL
+                   DELETE FROM PAYMENT
+                    WHERE CUSTOMER_NBR = :D-CUST-NBR
+                      AND INVOICE_NBR  = :D-INVOICE-NBR
+               END-EXEC
+           END-IF
+
+           PERFORM DB2-INSERT-WITH-RETRY
+           EXIT.
+
+       DB2-INSERT-WITH-RETRY.
+           MOVE ZERO TO DEADLOCK-RETRY-COUNT
+           PERFORM UNTIL SQLCODE = 0 OR DEADLOCK-RETRY-COUNT > 3
+               EXEC SQL
+                   INSERT INTO PAYMENT
+                       (CUSTOMER_NBR, INVOICE_NBR, INVOICE_AMT, INVOICE_DUE_AMT,
+                        INVOICE_DATE, PAYMENT_AMT, PAYMENT_DATE)
+                   VALUES
+                       (:D-CUST-NBR, :D-INVOICE-NBR, :D-INV-AMT, :D-INV-DUE-AMT,
+                        :D-INV-DATE, :D-PAY-AMT, :D-PAY-DATE)
+               END-EXEC
+
+               IF SQLCODE = DEADLOCK-SQLCODE OR SQLCODE = ROLLBACK-SQLCODE
+                   ADD 1 TO DEADLOCK-RETRY-COUNT
+                   CALL 'CEE3DLY' USING DEADLOCK-RETRY-SECS *> LE run-time delay (or SLEEP)
+                   CONTINUE
+               ELSE
+                   EXIT PERFORM
+               END-IF
+           END-PERFORM
+           EXIT.
+
+       CALL-TAX.
+           MOVE INV-CUST-NBR    TO L-CUST-NBR
+           MOVE INV-INVOICE-NBR TO L-INVOICE-NBR
+           CALL 'TAXCALC' USING BY CONTENT TAX-INPUT
+                               BY REFERENCE TAX-OUTPUT
+           IF RETURN-CODE NOT = 0
+               MOVE 1 TO SQLCODE
+           ELSE
+               MOVE 0 TO SQLCODE
+           END-IF
+           EXIT.
+
+       WRITE-TAX-FILE.
+           STRING INV-CUST-NBR   DELIMITED BY SIZE
+                  ','            DELIMITED BY SIZE
+                  INV-INVOICE-NBR DELIMITED BY SIZE
+                  ','             DELIMITED BY SIZE
+                  INV-AMT         DELIMITED BY SIZE
+                  ','             DELIMITED BY SIZE
+                  INV-DUE-AMT     DELIMITED BY SIZE
+                  ','             DELIMITED BY SIZE
+                  INV-DATE        DELIMITED BY SIZE
+                  ','             DELIMITED BY SIZE
+                  PAY-AMT         DELIMITED BY SIZE
+                  ','             DELIMITED BY SIZE
+                  PAY-DATE        DELIMITED BY SIZE
+                  ','             DELIMITED BY SIZE
+                  L-VAT-AMT       DELIMITED BY SIZE
+                  INTO TAX-REC
+           END-STRING
+           WRITE TAX-REC
+           EXIT.
+
+       WRAP-UP.
+           CLOSE INFILE ERRFILE CURRFILE OLDFILE FUTFILE TAXFILE
+           EXIT.

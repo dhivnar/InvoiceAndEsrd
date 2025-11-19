@@ -1,0 +1,9 @@
+       01  WS-INVOICE-ARR.
+           05  WS-INVOICE-CNT           PIC 9(5) VALUE ZERO.
+           05  WS-INVOICE-TBL OCCURS 3000 TIMES
+               INDEXED BY INV-IDX.
+               10  T-CUST-NBR           PIC X(10).
+               10  T-INVOICE-NBR        PIC X(20).
+               10  T-INV-DATE           PIC X(10).   *> YYYY-MM-DD
+               10  T-INV-AMT            PIC 9(9)V99.
+               10  T-INV-DUE-AMT        PIC 9(9)V99.

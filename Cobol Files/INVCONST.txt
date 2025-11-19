@@ -1,0 +1,9 @@
+       01  WS-CONSTANTS.
+           05  MAX-INPUT-RECS           PIC 9(5)       VALUE 3000.
+           05  MAX-PAY-AMT               PIC 9(9)V99    VALUE 999999999.99.
+           05  DEADLOCK-SQLCODE          PIC S9(9) COMP VALUE -911.
+           05  ROLLBACK-SQLCODE          PIC S9(9) COMP VALUE -913.
+           05  DEADLOCK-RETRY-SECS       PIC 9(3)       VALUE 030.
+           05  YMD-DASH1                 PIC X(1)       VALUE "-".
+           05  YMD-DASH2                 PIC X(1)       VALUE "-".
+           05  NULL-CHAR                 PIC X(1)       VALUE SPACE.
